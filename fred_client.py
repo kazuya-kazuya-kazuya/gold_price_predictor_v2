@@ -121,11 +121,15 @@ def get_inflation_rate() -> tuple[float, str]:
         (inflation_rate, date_str)
         例: (3.2, "2026年3月")
     """
-    # 前年同月比のために13件取得 (最新 + 12ヶ月前)
-    obs = _fetch_series("CPIAUCSL", limit=13)
+    # 18件取得して欠損除外後に確実に13件以上確保する
+    # (最新月のCPIは公表タイミングで "." になる場合があるため多めに取得)
+    obs = _fetch_series("CPIAUCSL", limit=18)
 
     if len(obs) < 13:
-        raise RuntimeError("CPIデータが不足しています (13件必要)。")
+        raise RuntimeError(
+            f"CPIデータが不足しています (取得:{len(obs)}件, 13件必要)。"
+            "しばらく待ってから再試行してください。"
+        )
 
     # sort_order=desc なので obs[0]=最新, obs[12]=1年前
     latest = float(obs[0]["value"])

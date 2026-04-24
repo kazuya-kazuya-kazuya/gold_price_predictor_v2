@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<!--
+  金価格予測アプリ v3 - Jinja2テンプレート
+  Flask の render_template() から呼び出される。
+  {{ base_price }} のみサーバーから埋め込み、残りはJSがAPIから取得する。
+-->
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>金価格予測アプリ v3</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: sans-serif; background: #fff; color: #111; padding: 1.5rem; }
+    .app-wrap { max-width: 820px; margin: 0 auto; }
+    h1 { font-size: 1.2rem; font-weight: 600; color: #B57A2A; margin-bottom: 1.2rem; }
+
+    /* メトリクスカード */
+    .metrics { display: grid; grid-template-columns: repeat(3,1fr); gap:10px; margin-bottom:1rem; }
+    .metric { background:#f5f5f3; border-radius:8px; padding:.85rem 1rem; }
+    .metric-label { font-size:12px; color:#888; margin-bottom:4px; }
+    .metric-value { font-size:22px; font-weight:500; }
+    .metric-change { font-size:12px; margin-top:2px; }
+    .positive { color:#1D9E75; } .negative { color:#E24B4A; }
+
+    /* バッジ共通 */
+    .badge {
+      display:inline-flex; align-items:center; gap:8px;
+      border-radius:6px; padding:6px 12px; font-size:13px;
+      margin-bottom:.6rem; width:100%;
+    }
+    /* モデル精度バッジ */
+    .badge-model { background:#f0f6ff; border:1px solid #c8dff8; color:#2060a0; }
+    /* FREDデータソースバッジ */
+    .badge-fred  { background:#f0f0f0; color:#666; }
+    .badge-fred.ok     { background:#e6f7ef; color:#1a6b43; }
+    .badge-fred.warn   { background:#fff8e1; color:#7a5f00; }
+
+    /* コントロール */
+    .controls { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:1rem; }
+    .ctrl { display:flex; flex-direction:column; gap:6px; }
+    .ctrl label { font-size:13px; color:#666; }
+    .slider-row { display:flex; align-items:center; gap:8px; }
+    .slider-row input { flex:1; }
+    .sval { font-size:13px; font-weight:500; min-width:42px; text-align:right; }
+    select { width:100%; padding:4px 6px; }
+
+    /* 凡例 */
+    .legend { display:flex; gap:14px; margin-bottom:8px; flex-wrap:wrap; }
+    .legend-item { display:flex; align-items:center; gap:5px; font-size:12px; color:#888; }
+    .legend-dot { width:10px; height:10px; border-radius:2px; display:inline-block; }
+
+    /* チャート */
+    .chart-wrap { position:relative; width:100%; height:320px; margin-bottom:1rem; }
+    .loading { opacity:.5; pointer-events:none; transition:opacity .2s; }
+
+    /* 要因パネル */
+    .section-title { font-size:13px; color:#666; font-weight:500; margin-bottom:8px; }
+    .factors { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .factor-card { background:#fff; border:0.5px solid #ddd; border-radius:8px; padding:.75rem 1rem; }
+    .factor-title { font-size:12px; color:#888; margin-bottom:4px; }
+    .factor-val { font-size:13px; font-weight:500; }
+    .bar-wrap { height:6px; background:#f0f0f0; border-radius:3px; margin-top:6px; }
+    .bar { height:6px; border-radius:3px; transition:width .5s ease; }
+  </style>
+</head>
+<body>
+<div class="app-wrap">
+
+  <h1>金価格予測アプリ <small style="font-size:.8rem;color:#999;">v3</small></h1>
+
+  <!-- メトリクスカード -->
+  <div class="metrics">
+    <div class="metric">
+      <p class="metric-label">現在の金価格</p>
+      <p class="metric-value">${{ base_price }}</p>
+      <p class="metric-change positive">+1.2% (今日)</p>
+    </div>
+    <div class="metric">
+      <p class="metric-label">1ヶ月後の予測</p>
+      <p class="metric-value" id="pred1m">—</p>
+      <p class="metric-change" id="pred1mChange">—</p>
+    </div>
+    <div class="metric">
+      <p class="metric-label">12ヶ月後の予測</p>
+      <p class="metric-value" id="pred12m">—</p>
+      <p class="metric-change" id="pred12mChange">—</p>
+    </div>
+  </div>
+
+  <!-- モデル精度バッジ -->
+  <div class="badge badge-model">
+    使用モデル: <strong id="modelName">—</strong>
+    &nbsp;｜&nbsp; 直近24ヶ月 RMSE: <strong id="rmseVal">—</strong> USD
+  </div>
+
+  <!--
+    FREDデータソースバッジ
+    JS の loadMacroData() が /api/macro を叩いた結果で書き換える
+    成功 → .ok  (緑)
+    失敗 → .warn (黄)
+  -->
+  <div class="badge badge-fred" id="macroBadge">
+    <span id="macroIcon">⏳</span>
+    <span id="macroText">マクロ経済データを取得中...</span>
+  </div>
+
+  <!-- コントロール: 表示期間・予測モデル -->
+  <div class="controls">
+    <div class="ctrl">
+      <label for="period">表示期間</label>
+      <select id="period">
+        <option value="1">過去1年</option>
+        <option value="3" selected>過去3年</option>
+        <option value="5">過去5年</option>
+        <option value="10">過去10年</option>
+      </select>
+    </div>
+    <div class="ctrl">
+      <label for="model">予測モデル</label>
+      <select id="model">
+        <option value="linear">線形回帰 (最小二乗法)</option>
+        <option value="ema" selected>EMA (指数移動平均)</option>
+        <option value="multivariate">多変数回帰 (インフレ・USD)</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- コントロール: スライダー -->
+  <div class="controls">
+    <div class="ctrl">
+      <label>インフレ率 (%)</label>
+      <div class="slider-row">
+        <input type="range" id="inflation" min="0" max="10" step="0.1" value="3.5">
+        <span class="sval" id="inflVal">3.5%</span>
+      </div>
+    </div>
+    <div class="ctrl">
+      <label>USD 強度 (指数)</label>
+      <div class="slider-row">
+        <input type="range" id="usd" min="80" max="120" step="0.1" value="103">
+        <span class="sval" id="usdVal">103.0</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 凡例 -->
+  <div class="legend">
+    <span class="legend-item"><span class="legend-dot" style="background:#B57A2A;"></span>実際の価格</span>
+    <span class="legend-item"><span class="legend-dot" style="background:#378ADD;opacity:.7;"></span>予測価格</span>
+    <span class="legend-item"><span class="legend-dot" style="background:#378ADD;opacity:.25;width:14px;"></span>95% 信頼区間</span>
+  </div>
+
+  <!-- チャート -->
+  <div class="chart-wrap" id="chartWrap">
+    <canvas id="goldChart" aria-label="金価格の過去データと将来予測"></canvas>
+  </div>
+
+  <!-- 要因パネル -->
+  <p class="section-title">予測に影響する要因</p>
+  <div class="factors">
+    <div class="factor-card">
+      <p class="factor-title">地政学リスク</p>
+      <p class="factor-val">中程度</p>
+      <div class="bar-wrap"><div class="bar" style="width:60%;background:#B57A2A;"></div></div>
+    </div>
+    <div class="factor-card">
+      <p class="factor-title">中央銀行の需要</p>
+      <p class="factor-val">高い</p>
+      <div class="bar-wrap"><div class="bar" style="width:80%;background:#1D9E75;"></div></div>
+    </div>
+    <div class="factor-card">
+      <p class="factor-title">実質金利</p>
+      <p class="factor-val" id="f-rate">—</p>
+      <div class="bar-wrap"><div class="bar" id="fb-rate" style="background:#378ADD;"></div></div>
+    </div>
+    <div class="factor-card">
+      <p class="factor-title">投資家センチメント</p>
+      <p class="factor-val" id="f-sentiment">—</p>
+      <div class="bar-wrap"><div class="bar" id="fb-sentiment" style="background:#7F77DD;"></div></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/* ============================================================
+  定数: Flaskから埋め込まれる現在価格
+  {{ base_price }} は "3,248" のようにカンマ付き文字列なので
+  replace でカンマを除去してから数値変換する
+============================================================ */
+const BASE_PRICE = parseFloat("{{ base_price }}".replace(/,/g, ""));
+
+let goldChart = null; // Chart.js インスタンス
+
+/* ============================================================
+  FRED マクロデータ自動取得
+  /api/macro を叩いてインフレ率・USD強度を取得し
+  スライダーの初期値を上書きする
+============================================================ */
+async function loadMacroData() {
+  const badge = document.getElementById('macroBadge');
+  const icon  = document.getElementById('macroIcon');
+  const text  = document.getElementById('macroText');
+
+  try {
+    const res  = await fetch('/api/macro');
+    const data = await res.json();
+
+    if (data.source === 'FRED API') {
+      // ✅ 成功: スライダーをFRED実測値で上書き
+
+      const inflSlider = document.getElementById('inflation');
+      inflSlider.value = data.inflation;
+      document.getElementById('inflVal').textContent = data.inflation + '%';
+
+      const usdSlider = document.getElementById('usd');
+      usdSlider.value = data.usd;
+      document.getElementById('usdVal').textContent = data.usd;
+
+      badge.className = 'badge badge-fred ok';
+      icon.textContent = '✅';
+      text.textContent =
+        `FRED API (自動取得) — `
+        + `インフレ率: ${data.inflation}% (${data.inflation_date}) ／ `
+        + `USD強度: ${data.usd} (${data.usd_date})`;
+
+    } else {
+      // ⚠️ 失敗: フォールバック値のまま
+      badge.className = 'badge badge-fred warn';
+      icon.textContent = '⚠️';
+      text.textContent =
+        'フォールバック値を使用 (FRED API未接続)'
+        + (data.error ? ` — ${data.error}` : '');
+    }
+
+  } catch (e) {
+    badge.className = 'badge badge-fred warn';
+    document.getElementById('macroIcon').textContent = '⚠️';
+    document.getElementById('macroText').textContent =
+      'マクロデータの取得に失敗しました: ' + e.message;
+    console.error('macro fetch error:', e);
+  }
+}
+
+/* ============================================================
+  チャート更新 (メイン関数)
+  コントロールの現在値を読み取り /api/chart を叩いて再描画する
+============================================================ */
+async function updateChart() {
+  const years     = document.getElementById('period').value;
+  const model     = document.getElementById('model').value;
+  const inflation = document.getElementById('inflation').value;
+  const usd       = document.getElementById('usd').value;
+
+  document.getElementById('chartWrap').classList.add('loading');
+
+  let d;
+  try {
+    const res = await fetch(
+      `/api/chart?years=${years}&model=${model}&inflation=${inflation}&usd=${usd}`
+    );
+    d = await res.json();
+  } catch (e) {
+    console.error('chart fetch error:', e);
+    document.getElementById('chartWrap').classList.remove('loading');
+    return;
+  }
+
+  /* --- Chart.js データセット組み立て ---
+    過去データ (hist) と予測データ (fc) を連結し、
+    繋ぎ目 (現在価格) を共有して線が途切れないようにする */
+  const allLabels = [...d.hist_labels, ...d.fc_labels];
+  const hLen      = d.hist_data.length;
+  const tLen      = allLabels.length;
+
+  const histDs = [...d.hist_data, ...Array(d.fc_labels.length).fill(null)];
+  histDs[hLen - 1] = BASE_PRICE;
+
+  const fcDs = Array(tLen).fill(null);
+  fcDs[hLen - 1] = BASE_PRICE;
+  d.fc_data.forEach((v, i) => { fcDs[hLen + i] = v; });
+
+  const upDs = Array(tLen).fill(null);
+  upDs[hLen - 1] = BASE_PRICE;
+  d.fc_upper.forEach((v, i) => { upDs[hLen + i] = v; });
+
+  const loDs = Array(tLen).fill(null);
+  loDs[hLen - 1] = BASE_PRICE;
+  d.fc_lower.forEach((v, i) => { loDs[hLen + i] = v; });
+
+  if (goldChart) goldChart.destroy();
+
+  goldChart = new Chart(document.getElementById('goldChart'), {
+    type: 'line',
+    data: {
+      labels: allLabels,
+      datasets: [
+        // ① 過去の実績 (金色実線)
+        { label:'実際の価格', data:histDs, borderColor:'#B57A2A', borderWidth:2,
+          pointRadius:0, pointHoverRadius:4, tension:.3, fill:false, spanGaps:false },
+        // ② 95%信頼区間 上限 (③との間を塗りつぶす)
+        { label:'信頼区間上限', data:upDs, borderColor:'rgba(55,138,221,0)',
+          backgroundColor:'rgba(55,138,221,0.12)', borderWidth:0,
+          pointRadius:0, fill:'+1', tension:.3, spanGaps:false },
+        // ③ 95%信頼区間 下限
+        { label:'信頼区間下限', data:loDs, borderColor:'rgba(55,138,221,0)',
+          borderWidth:0, pointRadius:0, fill:false, tension:.3, spanGaps:false },
+        // ④ 予測中央値 (青破線)
+        { label:'予測価格', data:fcDs, borderColor:'#378ADD', borderWidth:2,
+          borderDash:[5,4], pointRadius:0, pointHoverRadius:4,
+          tension:.3, fill:false, spanGaps:false },
+      ]
+    },
+    options: {
+      responsive:true, maintainAspectRatio:false,
+      interaction:{ mode:'index', intersect:false },
+      plugins:{
+        legend:{ display:false },
+        tooltip:{ callbacks:{
+          label: ctx => {
+            if (['信頼区間上限','信頼区間下限'].includes(ctx.dataset.label)) return null;
+            if (ctx.parsed.y == null) return null;
+            return ctx.dataset.label + ': $' + ctx.parsed.y.toLocaleString();
+          }
+        }}
+      },
+      scales:{
+        x:{ ticks:{ autoSkip:true, maxTicksLimit:10, maxRotation:0,
+              font:{size:11}, color:'#888780' },
+            grid:{ color:'rgba(136,135,128,.12)' }, border:{ color:'rgba(136,135,128,.2)' } },
+        y:{ ticks:{ font:{size:11}, color:'#888780',
+              callback: v => '$' + v.toLocaleString() },
+            grid:{ color:'rgba(136,135,128,.12)' }, border:{ color:'rgba(136,135,128,.2)' } }
+      }
+    }
+  });
+
+  /* --- メトリクスカード更新 --- */
+  const fmt  = n => '$' + n.toLocaleString();
+  const sign = n => (n >= 0 ? '+' : '') + n + '%';
+
+  document.getElementById('pred1m').textContent       = fmt(d.pred_1m);
+  document.getElementById('pred1mChange').textContent  = sign(d.ch_1m);
+  document.getElementById('pred1mChange').className    =
+    'metric-change ' + (d.ch_1m >= 0 ? 'positive' : 'negative');
+  document.getElementById('pred12m').textContent      = fmt(d.pred_12m);
+  document.getElementById('pred12mChange').textContent = sign(d.ch_12m);
+  document.getElementById('pred12mChange').className   =
+    'metric-change ' + (d.ch_12m >= 0 ? 'positive' : 'negative');
+
+  /* --- モデル精度バッジ更新 --- */
+  document.getElementById('modelName').textContent = d.model_name;
+  document.getElementById('rmseVal').textContent   = d.rmse.toLocaleString();
+
+  /* --- 要因パネル更新 --- */
+  document.getElementById('f-rate').textContent       = d.factors.rate_label;
+  document.getElementById('fb-rate').style.width      = d.factors.rate_pct + '%';
+  document.getElementById('f-sentiment').textContent  = d.factors.sentiment_label;
+  document.getElementById('fb-sentiment').style.width = d.factors.sentiment_pct + '%';
+
+  document.getElementById('chartWrap').classList.remove('loading');
+}
+
+/* ============================================================
+  イベントリスナー
+============================================================ */
+document.getElementById('period').addEventListener('change', updateChart);
+document.getElementById('model').addEventListener('change', updateChart);
+
+document.getElementById('inflation').addEventListener('input', function () {
+  document.getElementById('inflVal').textContent = parseFloat(this.value).toFixed(1) + '%';
+  updateChart();
+});
+document.getElementById('usd').addEventListener('input', function () {
+  document.getElementById('usdVal').textContent = parseFloat(this.value).toFixed(1);
+  updateChart();
+});
+
+/* ============================================================
+  初期化
+  1. FREDからマクロデータ取得 → スライダー値を確定
+  2. チャートを初回描画
+============================================================ */
+async function init() {
+  await loadMacroData(); // ① FRED取得 (スライダー確定)
+  await updateChart();   // ② チャート描画
+}
+
+init();
+</script>
+</body>
+</html>

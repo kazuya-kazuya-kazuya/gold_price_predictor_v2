@@ -1,0 +1,52 @@
+{
+  // ============================================================
+  // Dev Container 設定ファイル
+  // VS Code の「Reopen in Container」で自動的に読み込まれる
+  // ============================================================
+  "name": "Gold Price Predictor",
+
+  // 使用するDockerイメージ
+  // Python 3.12 の公式Dev Containerイメージを使用
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+
+  // ============================================================
+  // ポートフォワーディング
+  // コンテナの5000番ポートをホストの5000番に転送する
+  // → ブラウザで http://localhost:5000 でアクセス可能になる
+  // ============================================================
+  "forwardPorts": [5000],
+
+  // ポートのラベル (VS Codeのポートタブに表示される)
+  "portsAttributes": {
+    "5000": {
+      "label": "Flask App",
+      "onAutoForward": "openBrowser"  // 起動時にブラウザを自動で開く
+    }
+  },
+
+  // ============================================================
+  // コンテナ作成後に自動実行するコマンド
+  // requirements.txt のライブラリを自動インストールする
+  // ============================================================
+  "postCreateCommand": "pip install -r requirements.txt",
+
+  // ============================================================
+  // VS Code 拡張機能 (コンテナ内に自動インストール)
+  // ============================================================
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",           // Python言語サポート
+        "ms-python.flake8",           // Linter (コード品質チェック)
+        "ms-python.black-formatter"   // コードフォーマッター
+      ],
+      "settings": {
+        // Pythonフォーマッターとして Black を使用
+        "editor.defaultFormatter": "ms-python.black-formatter",
+        "editor.formatOnSave": true,
+        // ターミナルのデフォルトシェルを bash に設定
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}

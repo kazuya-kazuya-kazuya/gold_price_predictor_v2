@@ -1,0 +1,5 @@
+flask>=3.0
+numpy>=1.26
+python-dateutil>=2.9
+requests>=2.31       # FRED APIへのHTTPリクエスト用
+python-dotenv>=1.0   # .envファイルから環境変数を読み込む

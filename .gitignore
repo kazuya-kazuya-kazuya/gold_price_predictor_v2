@@ -1,0 +1,13 @@
+# APIキーなどの秘密情報が入るファイルは絶対にコミットしない
+.env
+
+# Python キャッシュ
+__pycache__/
+*.pyc
+*.pyo
+
+# VS Code
+.vscode/
+
+# Mac
+.DS_Store
